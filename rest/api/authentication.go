@@ -135,6 +135,19 @@ func AuthenticationAudiencesFromContext(ctx context.Context) []string {
 	return GetContextValue[[]string](ctx, "authentication-audiences")
 }
 
+// WithResponseHeader returns a context whose response header is writable.
+// Filter adapters install the live ResponseWriter header so credential
+// refreshes and other protocol metadata can be written during the request.
+func WithResponseHeader(ctx context.Context, header http.Header) context.Context {
+	return SetContextValue(ctx, "response-header", header)
+}
+
+// ResponseHeaderFromContext returns the response header installed by
+// [WithResponseHeader], or nil when the request has no response header.
+func ResponseHeaderFromContext(ctx context.Context) http.Header {
+	return GetContextValue[http.Header](ctx, "response-header")
+}
+
 // NewBearerTokenAuthenticationFilter authenticates Bearer credentials and
 // returns RFC 6750 challenges when authentication fails.
 func NewBearerTokenAuthenticationFilter(authenticator TokenAuthenticator) Filter {
