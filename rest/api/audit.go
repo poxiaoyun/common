@@ -169,6 +169,7 @@ func (a *SimpleAuditor) Process(w http.ResponseWriter, r *http.Request, next htt
 		uid = uuid.NewString()
 		r.Header.Set(RequestIDHeader, uid)
 	}
+	w.Header().Set(RequestIDHeader, uid)
 	ww, auditlog := a.OnRequest(w, r)
 	if auditlog == nil {
 		next.ServeHTTP(ww, r)

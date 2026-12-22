@@ -141,3 +141,77 @@ func TestAuditMethodSelectionOverride(t *testing.T) {
 		})
 	}
 }
+
+func TestSimpleAuditorRequestIDResponseHeader(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		method    string
+		requestID string
+		status    int
+		audited   bool
+	}{
+		{"incoming_id_success", http.MethodPost, "req-from-client", http.StatusOK, true},
+		{"generated_id_success", http.MethodPost, "", http.StatusCreated, true},
+		{"incoming_id_auth_rejected", http.MethodPost, "req-auth-denied", http.StatusForbidden, true},
+		{"generated_id_validation_failed", http.MethodPut, "", http.StatusUnprocessableEntity, true},
+		{"incoming_id_business_error", http.MethodDelete, "req-conflict", http.StatusConflict, true},
+		{"incoming_id_unaudited_method", http.MethodGet, "req-get", http.StatusOK, false},
+		{"generated_id_unaudited_method", http.MethodGet, "", http.StatusUnauthorized, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			sink := &auditRecorder{}
+			filter := api.NewSimpleAuditFilter(sink, api.NewDefaultAuditOptions())
+			request := httptest.NewRequest(test.method, "/items", nil)
+			if test.requestID != "" {
+				request.Header.Set(api.RequestIDHeader, test.requestID)
+			}
+			response := httptest.NewRecorder()
+			filter.Process(response, request, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(test.status)
+			}))
+
+			got := response.Header().Get(api.RequestIDHeader)
+			if test.requestID != "" && got != test.requestID {
+				t.Fatalf("response %s = %q, want %q", api.RequestIDHeader, got, test.requestID)
+			}
+			if got == "" {
+				t.Fatalf("response %s is empty", api.RequestIDHeader)
+			}
+			if request.Header.Get(api.RequestIDHeader) != got {
+				t.Fatalf("request %s = %q, response %q", api.RequestIDHeader, request.Header.Get(api.RequestIDHeader), got)
+			}
+			if test.audited {
+				if len(sink.events) != 1 || sink.events[0].RequestID != got {
+					t.Fatalf("audit events = %+v, want one event with request ID %q", sink.events, got)
+				}
+			} else if len(sink.events) != 0 {
+				t.Fatalf("audit events = %d, want 0", len(sink.events))
+			}
+		})
+	}
+}
+
+func TestCORSFilterExposesRequestID(t *testing.T) {
+	sink := &auditRecorder{}
+	filters := api.Filters{
+		api.NewCORSFilter(),
+		api.NewSimpleAuditFilter(sink, api.NewDefaultAuditOptions()),
+	}
+	request := httptest.NewRequest(http.MethodPost, "/items", nil)
+	request.Header.Set("Origin", "https://console.example.com")
+	response := httptest.NewRecorder()
+	filters.Process(response, request, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+
+	if got := response.Header().Get("Access-Control-Expose-Headers"); !strings.Contains(got, api.RequestIDHeader) {
+		t.Fatalf("Access-Control-Expose-Headers = %q, want it to contain %s", got, api.RequestIDHeader)
+	}
+	requestID := response.Header().Get(api.RequestIDHeader)
+	if requestID == "" || request.Header.Get(api.RequestIDHeader) != requestID {
+		t.Fatalf("response request ID = %q, request header = %q", requestID, request.Header.Get(api.RequestIDHeader))
+	}
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusForbidden)
+	}
+}

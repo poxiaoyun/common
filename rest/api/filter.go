@@ -54,6 +54,7 @@ func NewCORSFilter() Filter {
 		w.Header().Set("Access-Control-Allow-Origin", orgin)
 		w.Header().Set("Access-Control-Allow-Methods", "*")
 		w.Header().Set("Access-Control-Allow-Headers", "*")
+		w.Header().Set("Access-Control-Expose-Headers", RequestIDHeader)
 		next.ServeHTTP(w, r)
 	})
 }
