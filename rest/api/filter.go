@@ -54,7 +54,23 @@ func NewCORSFilter() Filter {
 		w.Header().Set("Access-Control-Allow-Origin", orgin)
 		w.Header().Set("Access-Control-Allow-Methods", "*")
 		w.Header().Set("Access-Control-Allow-Headers", "*")
-		w.Header().Set("Access-Control-Expose-Headers", RequestIDHeader)
+		exposeHeaders := w.Header().Values("Access-Control-Expose-Headers")
+		found := false
+		for _, value := range exposeHeaders {
+			for _, token := range strings.Split(value, ",") {
+				if strings.EqualFold(strings.TrimSpace(token), RequestIDHeader) {
+					found = true
+					break
+				}
+			}
+		}
+		if !found {
+			expose := RequestIDHeader
+			if existing := strings.Join(exposeHeaders, ", "); existing != "" {
+				expose = existing + ", " + RequestIDHeader
+			}
+			w.Header().Set("Access-Control-Expose-Headers", expose)
+		}
 		next.ServeHTTP(w, r)
 	})
 }
