@@ -240,7 +240,7 @@ func SearchNameFunc[T any](search string, getname func(T) string) func(T) bool {
 // sort expressions.
 func SortByFunc[T any](by string, getname func(T) string, gettime func(T) time.Time) func(a, b T) int {
 	switch by {
-	case "createTime", "createTimeAsc", "time":
+	case "createTime", "createTimeAsc", "time", "time+", "creationTimestamp", "creationTimestamp+", "metadata.creationTimestamp", "metadata.creationTimestamp+":
 		if gettime == nil {
 			return nil
 		}
@@ -251,7 +251,7 @@ func SortByFunc[T any](by string, getname func(T) string, gettime func(T) time.T
 				return timcmp
 			}
 		}
-	case "createTimeDesc", "creationTimestamp-", "time-", "": // default sort by time desc
+	case "createTimeDesc", "creationTimestamp-", "metadata.creationTimestamp-", "time-", "": // default sort by time desc
 		if gettime == nil {
 			return nil
 		}
@@ -262,14 +262,14 @@ func SortByFunc[T any](by string, getname func(T) string, gettime func(T) time.T
 				return timcmp
 			}
 		}
-	case "name":
+	case "name", "name+", "metadata.name", "metadata.name+":
 		if getname == nil {
 			return nil
 		}
 		return func(a, b T) int {
 			return strings.Compare(getname(a), getname(b))
 		}
-	case "nameDesc", "name-":
+	case "nameDesc", "name-", "metadata.name-":
 		if getname == nil {
 			return nil
 		}
