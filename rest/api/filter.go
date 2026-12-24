@@ -57,7 +57,6 @@ func NewCORSFilter() Filter {
 		exposeHeaders := w.Header().Values("Access-Control-Expose-Headers")
 		var tokens []string
 		seen := make(map[string]bool)
-		found := false
 		for _, value := range exposeHeaders {
 			for _, token := range strings.Split(value, ",") {
 				token = strings.TrimSpace(token)
@@ -69,12 +68,9 @@ func NewCORSFilter() Filter {
 					seen[key] = true
 					tokens = append(tokens, token)
 				}
-				if key == strings.ToLower(RequestIDHeader) {
-					found = true
-				}
 			}
 		}
-		if !found {
+		if !seen[strings.ToLower(RequestIDHeader)] {
 			tokens = append(tokens, RequestIDHeader)
 		}
 		if len(tokens) > 0 {
