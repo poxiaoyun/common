@@ -224,6 +224,8 @@ func TestCORSFilterExposesRequestID(t *testing.T) {
 		{"cross_origin_preset_expose", "https://console.example.com", []string{"Content-Disposition, ETag"}, true, true},
 		{"cross_origin_preset_request_id", "https://console.example.com", []string{"x-request-id"}, true, true},
 		{"cross_origin_multiple_lines", "https://console.example.com", []string{"Content-Disposition", "ETag"}, true, true},
+		{"cross_origin_empty_and_blank_items", "https://console.example.com", []string{"", "ETag"}, true, false},
+		{"cross_origin_comma_whitespace_items", "https://console.example.com", []string{" , ETag "}, true, false},
 		{"no_origin", "", nil, false, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -252,6 +254,9 @@ func TestCORSFilterExposesRequestID(t *testing.T) {
 				count := 0
 				for _, value := range gotExpose {
 					for _, token := range strings.Split(value, ",") {
+						if strings.TrimSpace(token) == "" {
+							t.Fatalf("Access-Control-Expose-Headers contains empty token: %q", gotExpose)
+						}
 						if strings.EqualFold(strings.TrimSpace(token), api.RequestIDHeader) {
 							count++
 						}
