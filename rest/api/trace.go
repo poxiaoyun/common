@@ -1,35 +1,46 @@
 package api
 
 import (
-	"context"
 	"net/http"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
-	"go.opentelemetry.io/otel/propagation"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/metric"
 	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
 	"go.opentelemetry.io/otel/trace"
-	"xiaoshiai.cn/common/log"
 )
 
-// OpenTelemetryPlugin traces registered routes with OpenTelemetry HTTP
-// semantic conventions.
+// OpenTelemetryPlugin instruments registered routes with OpenTelemetry HTTP
+// semantic conventions for both traces and metrics.
 type OpenTelemetryPlugin struct {
-	// TraceProvider creates the route spans.
+	// TraceProvider creates route spans (defaults to global provider when nil).
 	TraceProvider trace.TracerProvider
+	// MeterProvider records HTTP server metrics (defaults to global provider when nil).
+	MeterProvider metric.MeterProvider
 }
 
-// Install satisfies Plugin. Route tracing is installed by OnRoute.
+var _ RoutePlugin = OpenTelemetryPlugin{}
+
+// Install satisfies Plugin. Route instrumentation is installed by OnRoute.
 func (o OpenTelemetryPlugin) Install(*API) error {
 	return nil
 }
 
-// OnRoute prepends HTTP tracing to route filters.
+// OnBuild satisfies RoutePlugin. Route instrumentation is installed by OnRoute.
+func (o OpenTelemetryPlugin) OnBuild(*API, []*Route) error {
+	return nil
+}
+
+// OnRoute prepends HTTP tracing and metric recording to route filters.
 func (o OpenTelemetryPlugin) OnRoute(route *Route) error {
-	middleware := otelhttp.NewMiddleware(route.Path, otelhttp.WithTracerProvider(o.TraceProvider))
+	var opts []otelhttp.Option
+	if o.TraceProvider != nil {
+		opts = append(opts, otelhttp.WithTracerProvider(o.TraceProvider))
+	}
+	if o.MeterProvider != nil {
+		opts = append(opts, otelhttp.WithMeterProvider(o.MeterProvider))
+	}
+	middleware := otelhttp.NewMiddleware(route.Path, opts...)
 	filter := FilterFunc(func(w http.ResponseWriter, r *http.Request, next http.Handler) {
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			routeAttribute := semconv.HTTPRoute(route.Path)
@@ -80,29 +91,4 @@ func NewAuthorizationTraceFilter() FilterFunc {
 		)
 		next.ServeHTTP(w, r)
 	}
-}
-
-// NewTraceProvider creates and globally installs the configured trace provider.
-func NewTraceProvider(ctx context.Context, options *TelemetryOptions) (*sdktrace.TracerProvider, func(), error) {
-	newopts := []sdktrace.TracerProviderOption{}
-	if options.TraceAddr != "" {
-		exp, err := otlptracegrpc.New(ctx)
-		if err != nil {
-			return nil, nil, err
-		}
-		newopts = append(newopts, sdktrace.WithBatcher(exp))
-	}
-	if options.SampleRate >= 0 {
-		newopts = append(newopts, sdktrace.WithSampler(sdktrace.TraceIDRatioBased(float64(options.SampleRate)/100)))
-	}
-	tp := sdktrace.NewTracerProvider(newopts...)
-	otel.SetTracerProvider(tp)
-	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
-
-	shutdown := func() {
-		if err := tp.Shutdown(ctx); err != nil {
-			log.FromContext(ctx).Error(err, "failed to shutdown trace provider")
-		}
-	}
-	return tp, shutdown, nil
 }

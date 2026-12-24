@@ -25,6 +25,7 @@
 | [`rand`](./rand) | 生成密码学安全的随机字符串、数字和密码 |
 | [`retry`](./retry) | 提供受 context 控制的固定间隔和退避重试 |
 | [`pprof`](./pprof) | 提供独立的 expvar 与 pprof 调试处理器和服务 |
+| [`telemetry`](./telemetry) | 提供标准 OpenTelemetry OTLP gRPC Tracing 与 Metrics Provider 配置与生命周期管理 |
 | [`task`](./task) | 异步任务的提交、执行和管理；包含内存与 MongoDB 实现 |
 | [`eventbus`](./eventbus) | 异步事件发布与订阅；包含内存与 MongoDB 实现 |
 | [`lease`](./lease) | 基于 Store 的分布式锁和 Leader Election |
