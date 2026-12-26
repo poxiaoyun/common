@@ -283,3 +283,60 @@ func TestSensitiveBindingErrorDoesNotExposeValue(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+func TestExecSupportsIntegerKeyedMapsInConfigAndFlags(t *testing.T) {
+	type serviceConfig struct {
+		Name    string            `json:"name"`
+		Streams map[uint16]string `json:"streams,omitempty"`
+		Packets map[uint16]string `json:"packets,omitempty"`
+	}
+	type agentOptions struct {
+		Services []serviceConfig   `json:"services,omitempty" config:"services"`
+		Direct   map[uint16]string `json:"direct,omitempty" config:"direct"`
+	}
+
+	var got *agentOptions
+	root := command.Command{
+		Name:    "edge-agent",
+		Options: func() any { return &agentOptions{} },
+		Run: func(inv command.Invocation) error {
+			got = command.Options[agentOptions](inv)
+			return nil
+		},
+	}
+	configFile := []byte(`{
+  "services": [
+    {
+      "name": "desktop",
+      "streams": { "1": "unix:///run/desktop/ctl.sock", "2": "unix:///run/desktop/data.sock" },
+      "packets": { "2": "unix:///run/desktop/media.sock" }
+    }
+  ],
+  "direct": { "80": "tcp://127.0.0.1:8080" }
+}`)
+	program := command.Program{Command: root}
+
+	if err := command.Exec(context.Background(), program, command.Execution{
+		Arguments: []string{"--config-file", "agent.json", "--direct", `{"443":"tcp://127.0.0.1:8443"}`},
+		ReadFile: func(path string) ([]byte, error) {
+			if path == "agent.json" {
+				return configFile, nil
+			}
+			return nil, fs.ErrNotExist
+		},
+		Streams: schemaTestStreams(io.Discard),
+	}); err != nil {
+		t.Fatalf("Exec failed: %v", err)
+	}
+	want := &agentOptions{
+		Services: []serviceConfig{{
+			Name:    "desktop",
+			Streams: map[uint16]string{1: "unix:///run/desktop/ctl.sock", 2: "unix:///run/desktop/data.sock"},
+			Packets: map[uint16]string{2: "unix:///run/desktop/media.sock"},
+		}},
+		Direct: map[uint16]string{80: "tcp://127.0.0.1:8080", 443: "tcp://127.0.0.1:8443"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got = %#v, want %#v", got, want)
+	}
+}

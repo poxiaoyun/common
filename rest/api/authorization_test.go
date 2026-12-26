@@ -40,7 +40,7 @@ func TestAuthorizationFilterPreservesStatusError(t *testing.T) {
 }
 
 func TestRequestAuthorizationFilterPreservesCustomErrorResponse(t *testing.T) {
-	want := commonerrors.NewTooManyRequests("try again later", 0)
+	want := commonerrors.NewTooManyRequests("try again later", 5)
 	filter := NewRequestAuthorizationFilter(RequestAuthorizerFunc(
 		func(*http.Request) (authz.EvaluationResult, error) {
 			return authz.EvaluationResult{Decision: authz.DecisionDeny}, want
@@ -55,6 +55,9 @@ func TestRequestAuthorizationFilterPreservesCustomErrorResponse(t *testing.T) {
 
 	if response.Code != http.StatusTooManyRequests {
 		t.Fatalf("status = %d, want %d", response.Code, http.StatusTooManyRequests)
+	}
+	if got := response.Header().Get("Retry-After"); got != "5" {
+		t.Fatalf("Retry-After = %q, want %q", got, "5")
 	}
 }
 

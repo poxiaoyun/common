@@ -252,7 +252,10 @@ func applyConfigurationValue(target reflect.Value, schema *libreflect.Node, path
 	if target.IsNil() {
 		target.Set(reflect.MakeMap(target.Type()))
 	}
-	key := reflect.ValueOf(part.Name).Convert(target.Type().Key())
+	key, err := libreflect.ParseMapKey(target.Type().Key(), part.Name)
+	if err != nil {
+		return err
+	}
 	if len(path) == 1 && value == nil && !ensureObject {
 		target.SetMapIndex(key, reflect.Value{})
 		return nil

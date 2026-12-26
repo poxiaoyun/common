@@ -271,3 +271,35 @@ func TestMergePatchRejectsEncodedStructures(t *testing.T) {
 		}
 	}
 }
+
+func TestMergePatchSupportsIntegerKeyedMaps(t *testing.T) {
+	type service struct {
+		Streams map[uint16]string `json:"streams"`
+	}
+	target := service{
+		Streams: map[uint16]string{1: "unix:///old.sock", 3: "unix:///drop.sock"},
+	}
+	patch := map[string]any{
+		"streams": map[string]any{
+			"1": "unix:///ctl.sock",
+			"2": "unix:///data.sock",
+			"3": nil,
+		},
+	}
+	if err := MergePatch(&target, patch, Options{TagNames: []string{"json"}}); err != nil {
+		t.Fatal(err)
+	}
+	want := service{
+		Streams: map[uint16]string{1: "unix:///ctl.sock", 2: "unix:///data.sock"},
+	}
+	if !reflect.DeepEqual(target, want) {
+		t.Fatalf("target = %#v, want %#v", target, want)
+	}
+
+	if err := MergePatch(&target, map[string]any{"streams": map[string]any{"not-a-port": "unix:///x"}}, Options{TagNames: []string{"json"}}); err == nil {
+		t.Fatal("invalid uint16 map key was accepted")
+	}
+	if err := MergePatch(&target, map[string]any{"streams": map[string]any{"70000": "unix:///x"}}, Options{TagNames: []string{"json"}}); err == nil {
+		t.Fatal("overflow uint16 map key was accepted")
+	}
+}

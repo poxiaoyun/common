@@ -19,6 +19,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 
 	liberrors "xiaoshiai.cn/common/errors"
 )
@@ -70,6 +71,9 @@ func Error(w http.ResponseWriter, err error) {
 	statuse := &liberrors.Status{}
 	if !errors.As(err, &statuse) {
 		statuse = liberrors.NewBadRequest(err.Error())
+	}
+	if statuse.Details != nil && statuse.Details.RetryAfterSeconds > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(statuse.Details.RetryAfterSeconds)))
 	}
 	Raw(w, int(statuse.Code), WrapError(statuse))
 }

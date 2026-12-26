@@ -20,6 +20,7 @@ const (
 	StatusReasonForbidden             StatusReason = "Forbidden"
 	StatusReasonConflict              StatusReason = "Conflict"
 	StatusReasonBadRequest            StatusReason = "BadRequest"
+	StatusReasonPreconditionFailed    StatusReason = "PreconditionFailed"
 	StatusReasonInternalError         StatusReason = "InternalError"
 	StatusReasonNotImplemented        StatusReason = "NotImplemented"
 	StatusReasonUnsupported           StatusReason = "Unsupported"
@@ -27,9 +28,26 @@ const (
 	StatusReasonRequestEntityTooLarge StatusReason = "RequestEntityTooLarge"
 	StatusReasonResourceExpired       StatusReason = "ResourceExpired"
 	StatusReasonServiceUnavailable    StatusReason = "ServiceUnavailable"
+	StatusReasonGatewayTimeout        StatusReason = "GatewayTimeout"
 )
 
 type StatusReason string
+
+// StatusCause provides structured field-level or sub-operation failure context.
+type StatusCause struct {
+	Type    string `json:"reason,omitempty"`
+	Field   string `json:"field,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+// StatusDetails carries optional machine-readable error metadata aligned with
+// Kubernetes StatusDetails and AIP-193 ErrorInfo / BadRequest / RetryInfo.
+type StatusDetails struct {
+	Domain            string            `json:"domain,omitempty"`
+	Metadata          map[string]string `json:"metadata,omitempty"`
+	Causes            []StatusCause     `json:"causes,omitempty"`
+	RetryAfterSeconds int32             `json:"retryAfterSeconds,omitempty"`
+}
 
 type Status struct {
 	// Status of the operation.
@@ -49,10 +67,60 @@ type Status struct {
 	// code but does not override it.
 	// +optional
 	Reason StatusReason `json:"reason,omitempty"`
+	// Extended structured details for machine-readable error recovery.
+	// +optional
+	Details *StatusDetails `json:"details,omitempty"`
 }
 
 func (s *Status) Error() string {
 	return s.Message
+}
+
+func (s *Status) ensureDetails() *StatusDetails {
+	if s.Details == nil {
+		s.Details = &StatusDetails{}
+	}
+	return s.Details
+}
+
+// WithDomain sets Details.Domain (e.g. "edge.xiaoshiai.cn") and returns s.
+func (s *Status) WithDomain(domain string) *Status {
+	if domain != "" {
+		s.ensureDetails().Domain = domain
+	}
+	return s
+}
+
+// WithMetadata attaches a key/value pair on Details.Metadata and returns s.
+func (s *Status) WithMetadata(key, value string) *Status {
+	if key == "" {
+		return s
+	}
+	d := s.ensureDetails()
+	if d.Metadata == nil {
+		d.Metadata = map[string]string{}
+	}
+	d.Metadata[key] = value
+	return s
+}
+
+// WithCause appends a structured cause / field violation on Details.Causes and returns s.
+func (s *Status) WithCause(field, causeType, message string) *Status {
+	d := s.ensureDetails()
+	d.Causes = append(d.Causes, StatusCause{
+		Type:    causeType,
+		Field:   field,
+		Message: message,
+	})
+	return s
+}
+
+// WithRetryAfter sets Details.RetryAfterSeconds and returns s.
+func (s *Status) WithRetryAfter(seconds int) *Status {
+	if seconds > 0 {
+		s.ensureDetails().RetryAfterSeconds = int32(seconds)
+	}
+	return s
 }
 
 func NewOK() *Status {
@@ -90,13 +158,32 @@ func NewInvalid(resource, name string, err error) *Status {
 	return &Status{Status: StatusFailure, Code: http.StatusBadRequest, Reason: StatusReasonInvalid, Message: message}
 }
 
+func NewUnprocessable(message string, causes ...StatusCause) *Status {
+	s := &Status{Status: StatusFailure, Code: http.StatusUnprocessableEntity, Reason: StatusReasonInvalid, Message: message}
+	if len(causes) > 0 {
+		s.Details = &StatusDetails{Causes: append([]StatusCause(nil), causes...)}
+	}
+	return s
+}
+
 func NewConflict(resource, name string, err error) *Status {
 	message := fmt.Sprintf("Operation cannot be fulfilled on %s %q: %v", resource, name, err)
 	return &Status{Status: StatusFailure, Code: http.StatusConflict, Reason: StatusReasonConflict, Message: message}
 }
 
+func NewPreconditionFailed(reason StatusReason, message string) *Status {
+	if reason == "" {
+		reason = StatusReasonPreconditionFailed
+	}
+	return &Status{Status: StatusFailure, Code: http.StatusPreconditionFailed, Reason: reason, Message: message}
+}
+
 func NewTooManyRequests(message string, retryAfterSeconds int) *Status {
-	return &Status{Status: StatusFailure, Code: http.StatusTooManyRequests, Reason: StatusReasonTooManyRequests, Message: message}
+	s := &Status{Status: StatusFailure, Code: http.StatusTooManyRequests, Reason: StatusReasonTooManyRequests, Message: message}
+	if retryAfterSeconds > 0 {
+		s.Details = &StatusDetails{RetryAfterSeconds: int32(retryAfterSeconds)}
+	}
+	return s
 }
 
 func NewRequestEntityTooLarge(reason string) *Status {
@@ -134,6 +221,10 @@ func NewServiceUnavailable(reason string) *Status {
 	return &Status{Status: StatusFailure, Code: http.StatusServiceUnavailable, Reason: StatusReasonServiceUnavailable, Message: reason}
 }
 
+func NewGatewayTimeout(reason string) *Status {
+	return &Status{Status: StatusFailure, Code: http.StatusGatewayTimeout, Reason: StatusReasonGatewayTimeout, Message: reason}
+}
+
 func NewCustomError(code int, reason StatusReason, message string) *Status {
 	return &Status{Status: StatusFailure, Code: int32(code), Reason: reason, Message: message}
 }
@@ -151,6 +242,14 @@ func IsAlreadyExists(err error) bool {
 
 func IsConflict(err error) bool {
 	return ReasonForError(err) == StatusReasonConflict
+}
+
+func IsPreconditionFailed(err error) bool {
+	return ReasonForError(err) == StatusReasonPreconditionFailed || IsCode(err, http.StatusPreconditionFailed)
+}
+
+func IsForbidden(err error) bool {
+	return ReasonForError(err) == StatusReasonForbidden || IsCode(err, http.StatusForbidden)
 }
 
 // IsUnsupported reports whether err says that an optional capability is not supported.

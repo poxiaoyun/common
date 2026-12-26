@@ -205,3 +205,25 @@ func TestParseStructUsesRuntimeInterfaceValues(t *testing.T) {
 		t.Fatalf("nil root = %#v", root)
 	}
 }
+
+func TestParseStructSupportsIntegerKeyedMaps(t *testing.T) {
+	type service struct {
+		Streams map[uint16]string `json:"streams"`
+	}
+	node := ParseStruct(service{
+		Streams: map[uint16]string{
+			1: "unix:///run/desktop/ctl.sock",
+			2: "unix:///run/desktop/data.sock",
+		},
+	}, Options{})
+	if len(node.Fields) != 1 || node.Fields[0].Kind != ObjectNode {
+		t.Fatalf("streams node = %#v", node.Fields)
+	}
+	streams := node.Fields[0]
+	if len(streams.Fields) != 2 || streams.Fields[0].Name != "1" || streams.Fields[1].Name != "2" {
+		t.Fatalf("streams entries = %#v", streams.Fields)
+	}
+	if streams.Fields[0].Value.String() != "unix:///run/desktop/ctl.sock" {
+		t.Fatalf("streams[1] = %v", streams.Fields[0].Value)
+	}
+}

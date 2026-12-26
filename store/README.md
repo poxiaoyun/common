@@ -4,6 +4,13 @@
 
 本文档面向 Store 调用方。直接 Store 实现必须遵守的完整行为、并发、删除、查询和 Watch 契约见 [DESIGN.md](./DESIGN.md)。
 
+## 持久化模型命名
+
+- 基于 `xiaoshiai.cn/common/store` 的持久化模型按领域资源名词命名（如 `store.User`、`store.Identifier`）并嵌入 `commonstore.ObjectMeta`，由 `common` 从类型名推导集合名，通过包名限定与领域类型（如 `identity.User`）区分。
+- 持久化模型作为数据容器只保留框架所需的元数据方法；业务校验、鉴权和状态流转放在服务或函数中实现，放在模型方法上会导致持久化表示承载业务职责。
+- 仅当显式资源标识契约无法由原生类型名推导表达时，才通过 `ResourceName()` 覆盖集合名并注释该契约；`Stored` 等实现前缀不构成覆盖理由。
+- 变更持久化模型后，核对 schema 注册和后端操作所使用的实际推导集合名保持一致。
+
 ## 资源关闭
 
 拥有连接或后台任务的具体实现提供可选的 `io.Closer` / `store.ClosableStore` 能力。

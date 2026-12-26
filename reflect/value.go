@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+var textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
 var textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
 var jsonUnmarshalerType = reflect.TypeFor[json.Unmarshaler]()
 
@@ -147,7 +148,7 @@ func SetTextValue(target reflect.Value, text string) error {
 			return err
 		}
 		target.SetInt(value)
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
 		value, err := strconv.ParseUint(text, 10, target.Type().Bits())
 		if err != nil {
 			return err
@@ -176,10 +177,68 @@ func SetTextValue(target reflect.Value, text string) error {
 	return nil
 }
 
+// ImplementsTextMarshaler reports whether a type or its pointer implements
+// encoding.TextMarshaler.
+func ImplementsTextMarshaler(typ reflect.Type) bool {
+	return implementsInterface(typ, textMarshalerType)
+}
+
 // ImplementsTextUnmarshaler reports whether a type or its pointer implements
 // encoding.TextUnmarshaler.
 func ImplementsTextUnmarshaler(typ reflect.Type) bool {
 	return implementsInterface(typ, textUnmarshalerType)
+}
+
+// IsSupportedMapKey reports whether typ can be used as a textual map key
+// (string, signed/unsigned integer, or TextMarshaler + TextUnmarshaler).
+func IsSupportedMapKey(typ reflect.Type) bool {
+	if typ == nil {
+		return false
+	}
+	if ImplementsTextMarshaler(typ) && ImplementsTextUnmarshaler(typ) {
+		return true
+	}
+	switch typ.Kind() {
+	case reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return true
+	default:
+		return false
+	}
+}
+
+// FormatMapKey formats a supported map key value as a string.
+func FormatMapKey(key reflect.Value) (string, error) {
+	if !key.IsValid() {
+		return "", fmt.Errorf("invalid map key")
+	}
+	if marshaler, exists := textMarshaler(key); exists {
+		text, err := marshaler.MarshalText()
+		return string(text), err
+	}
+	switch key.Kind() {
+	case reflect.String:
+		return key.String(), nil
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return strconv.FormatInt(key.Int(), 10), nil
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return strconv.FormatUint(key.Uint(), 10), nil
+	default:
+		return "", fmt.Errorf("map key type %v is not supported", key.Type())
+	}
+}
+
+// ParseMapKey parses a textual key into a value of map key type typ.
+func ParseMapKey(typ reflect.Type, text string) (reflect.Value, error) {
+	if !IsSupportedMapKey(typ) {
+		return reflect.Value{}, fmt.Errorf("map key type %v is not supported", typ)
+	}
+	key := reflect.New(typ).Elem()
+	if err := SetTextValue(key, text); err != nil {
+		return reflect.Value{}, fmt.Errorf("invalid map key %q for %v: %w", text, typ, err)
+	}
+	return key, nil
 }
 
 // ImplementsJSONUnmarshaler reports whether a type or its pointer implements

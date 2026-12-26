@@ -164,7 +164,11 @@ func encodeConfigurationNode(node *libreflect.Node, value reflect.Value) any {
 			object := map[string]any{}
 			iterator := value.MapRange()
 			for iterator.Next() {
-				object[iterator.Key().String()] = encodeConfigurationNode(node.Element, iterator.Value())
+				keyName, err := libreflect.FormatMapKey(iterator.Key())
+				if err != nil {
+					keyName = fmt.Sprint(iterator.Key().Interface())
+				}
+				object[keyName] = encodeConfigurationNode(node.Element, iterator.Value())
 			}
 			return object
 		}

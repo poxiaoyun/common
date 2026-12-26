@@ -74,7 +74,10 @@ func getFiledValue(v reflect.Value, path ...string) (any, error) {
 		if v.IsNil() {
 			return nil, fmt.Errorf("nil map")
 		}
-		key := reflect.ValueOf(path[0])
+		key, err := ParseMapKey(v.Type().Key(), path[0])
+		if err != nil {
+			return nil, err
+		}
 		if val := v.MapIndex(key); val.IsValid() {
 			return getFiledValue(val, path[1:]...)
 		}
@@ -138,7 +141,11 @@ func setFieldValue(v reflect.Value, value any, path ...string) error {
 		if v.IsNil() {
 			v.Set(reflect.MakeMap(t))
 		}
-		key, val := reflect.ValueOf(path[0]), reflect.New(t.Elem()).Elem()
+		key, err := ParseMapKey(t.Key(), path[0])
+		if err != nil {
+			return err
+		}
+		val := reflect.New(t.Elem()).Elem()
 		if exists := v.MapIndex(key); exists.IsValid() {
 			val.Set(exists) // copy value
 		}

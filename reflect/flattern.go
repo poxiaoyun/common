@@ -1,6 +1,9 @@
 package reflect
 
-import "reflect"
+import (
+	"fmt"
+	"reflect"
+)
 
 // FlattenStruct iterates over fields of a struct, calling fieldFunc for each field.
 // If a field is a struct, it will be recursively iterated until maxDepth is reached.
@@ -53,7 +56,11 @@ func FlattenStructOmmitEmpty(name string, maxDepth int, ommitEmpty bool, v refle
 		}
 	case reflect.Map:
 		for _, key := range v.MapKeys() {
-			if err := FlattenStruct(nextkey(key.String()), maxDepth-1, v.MapIndex(key), fieldFunc); err != nil {
+			keyName, err := FormatMapKey(key)
+			if err != nil {
+				keyName = fmt.Sprint(key.Interface())
+			}
+			if err := FlattenStruct(nextkey(keyName), maxDepth-1, v.MapIndex(key), fieldFunc); err != nil {
 				return err
 			}
 		}

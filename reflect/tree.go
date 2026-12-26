@@ -17,7 +17,7 @@ const (
 	NullNode
 	// ValueNode represents a scalar or self-decoding value.
 	ValueNode
-	// ObjectNode represents a struct or a string-keyed map.
+	// ObjectNode represents a struct or a map with supported textual keys.
 	ObjectNode
 	// ArrayNode represents a slice or array.
 	ArrayNode
@@ -131,10 +131,22 @@ parsed:
 			return Node{Name: name, Kind: InvalidNode, Type: typ, Tag: tag, Value: value, Path: path}
 		}
 		node.Element = &element
-		keys := value.MapKeys()
-		sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
-		for _, key := range keys {
-			node.Fields = append(node.Fields, parseValueNode(key.String(), "", value.Type().Elem(), value.MapIndex(key), nil, options))
+		type mapEntry struct {
+			name string
+			key  reflect.Value
+		}
+		rawKeys := value.MapKeys()
+		entries := make([]mapEntry, 0, len(rawKeys))
+		for _, key := range rawKeys {
+			keyName, keyErr := FormatMapKey(key)
+			if keyErr != nil {
+				return Node{Name: name, Kind: InvalidNode, Type: typ, Tag: tag, Value: value, Path: path}
+			}
+			entries = append(entries, mapEntry{name: keyName, key: key})
+		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i].name < entries[j].name })
+		for _, entry := range entries {
+			node.Fields = append(node.Fields, parseValueNode(entry.name, "", value.Type().Elem(), value.MapIndex(entry.key), nil, options))
 		}
 	case ArrayNode:
 		element, err := parseTypeNode("", "", value.Type().Elem(), nil, options, map[reflect.Type]bool{})
@@ -204,7 +216,7 @@ func nodeKindForType(typ reflect.Type) NodeKind {
 	case reflect.Struct:
 		return ObjectNode
 	case reflect.Map:
-		if typ.Key().Kind() == reflect.String {
+		if IsSupportedMapKey(typ.Key()) {
 			return ObjectNode
 		}
 	case reflect.Slice, reflect.Array:

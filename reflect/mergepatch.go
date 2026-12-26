@@ -107,7 +107,7 @@ func mergePatchStruct(target, patch reflect.Value, options Options, path string)
 }
 
 func mergePatchMap(target, patch reflect.Value, options Options, path string) error {
-	if target.Type().Key().Kind() != reflect.String {
+	if !IsSupportedMapKey(target.Type().Key()) {
 		return mergePatchValueError(path, fmt.Errorf("map key type %v is not supported", target.Type().Key()))
 	}
 	object, ok := patchObject(patch, options)
@@ -118,7 +118,10 @@ func mergePatchMap(target, patch reflect.Value, options Options, path string) er
 		target.Set(reflect.MakeMap(target.Type()))
 	}
 	for _, property := range object {
-		key := reflect.ValueOf(property.Name).Convert(target.Type().Key())
+		key, err := ParseMapKey(target.Type().Key(), property.Name)
+		if err != nil {
+			return mergePatchValueError(joinPatchMapKey(path, property.Name), err)
+		}
 		patchValue := property.Value
 		if !indirectPatchValue(patchValue).IsValid() {
 			target.SetMapIndex(key, reflect.Value{})
@@ -225,12 +228,16 @@ func patchObject(value reflect.Value, options Options) ([]patchProperty, bool) {
 		return nil, false
 	}
 	if value.Kind() == reflect.Map {
-		if value.Type().Key().Kind() != reflect.String {
+		if !IsSupportedMapKey(value.Type().Key()) {
 			return nil, false
 		}
 		properties := make([]patchProperty, 0, value.Len())
 		for _, key := range value.MapKeys() {
-			properties = append(properties, patchProperty{Name: key.String(), Value: value.MapIndex(key)})
+			name, err := FormatMapKey(key)
+			if err != nil {
+				return nil, false
+			}
+			properties = append(properties, patchProperty{Name: name, Value: value.MapIndex(key)})
 		}
 		sortPatchProperties(properties)
 		return properties, true
