@@ -15,6 +15,7 @@
 package api
 
 import (
+	"bytes"
 	"compress/gzip"
 	"compress/zlib"
 	"encoding/json"
@@ -304,15 +305,30 @@ func ApplyBodyOptions(options []BodyOption) BodyOptions {
 	return result
 }
 
+const defaultMaxDecompressedBodyBytes = 16 << 20
+
 func Body(r *http.Request, into any, options ...BodyOption) error {
 	contentEncoding := r.Header.Get("Content-Encoding")
 	contentType := r.Header.Get("Content-Type")
-	defer r.Body.Close()
-	if r.ContentLength == 0 {
+	if r.Body != nil {
+		defer r.Body.Close()
+	}
+	if r.ContentLength == 0 || r.Body == nil {
 		return errors.NewBadRequest("request body is empty")
 	}
 	if err := readContent(contentType, contentEncoding, r.Body, into, ApplyBodyOptions(options)); err != nil {
-		return err
+		var status *errors.Status
+		if stderrors.As(err, &status) && status != nil {
+			return status
+		}
+		var maxBytesErr *http.MaxBytesError
+		if stderrors.As(err, &maxBytesErr) {
+			return errors.NewRequestEntityTooLarge("request body exceeds maximum allowed size")
+		}
+		if stderrors.Is(err, io.EOF) {
+			return errors.NewBadRequest("request body is empty")
+		}
+		return errors.NewBadRequest("invalid request body")
 	}
 	return ValidateBody(r, into)
 }
@@ -323,30 +339,58 @@ func ReadContent(contentType, contentEncoding string, body io.Reader, into any, 
 	return readContent(contentType, contentEncoding, body, into, ApplyBodyOptions(options))
 }
 
+func wrapDecompressInitError(err error, invalidMsg string) error {
+	var maxBytesErr *http.MaxBytesError
+	if stderrors.As(err, &maxBytesErr) {
+		return err
+	}
+	return errors.NewBadRequest(invalidMsg)
+}
+
+func readDecompressedBody(r io.Reader, invalidMsg string) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, defaultMaxDecompressedBodyBytes+1))
+	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if stderrors.As(err, &maxBytesErr) {
+			return nil, err
+		}
+		return nil, errors.NewBadRequest(invalidMsg)
+	}
+	if int64(len(data)) > defaultMaxDecompressedBodyBytes {
+		return nil, errors.NewRequestEntityTooLarge("decompressed request body exceeds maximum allowed size")
+	}
+	return data, nil
+}
+
 func readContent(contentType, contentEncoding string, body io.Reader, into any, options BodyOptions) error {
 	// check if the request body needs decompression
 	switch contentEncoding {
 	case "gzip":
 		gzr, err := gzip.NewReader(body)
 		if err != nil {
-			return err
+			return wrapDecompressInitError(err, "invalid gzip request body")
 		}
 		defer gzr.Close()
-		body = gzr
-	case "deflate":
-		zlibr, err := zlib.NewReader(body)
+		data, err := readDecompressedBody(gzr, "invalid gzip request body")
 		if err != nil {
 			return err
 		}
+		body = bytes.NewReader(data)
+	case "deflate":
+		zlibr, err := zlib.NewReader(body)
+		if err != nil {
+			return wrapDecompressInitError(err, "invalid deflate request body")
+		}
 		defer zlibr.Close()
-		body = zlibr
+		data, err := readDecompressedBody(zlibr, "invalid deflate request body")
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(data)
 	}
 	mediatype, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
-		if options.StrictJSON {
-			return errors.NewBadRequest(err.Error())
-		}
-		return err
+		return errors.NewBadRequest("invalid Content-Type header")
 	}
 	if options.StrictJSON {
 		expected := options.JSONMediaType

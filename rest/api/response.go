@@ -68,9 +68,11 @@ func Error(w http.ResponseWriter, err error) {
 	if errors.As(err, &challengeErr) {
 		w.Header().Set("WWW-Authenticate", challengeErr.Challenge)
 	}
-	statuse := &liberrors.Status{}
+	var statuse *liberrors.Status
 	if !errors.As(err, &statuse) {
 		statuse = liberrors.NewBadRequest(err.Error())
+	} else if statuse == nil {
+		statuse = liberrors.NewInternalError(errors.New("nil status error"))
 	}
 	if statuse.Details != nil && statuse.Details.RetryAfterSeconds > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(statuse.Details.RetryAfterSeconds)))
