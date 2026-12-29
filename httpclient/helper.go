@@ -215,34 +215,54 @@ func GetClient(cli *http.Client, tp http.RoundTripper) *http.Client {
 	return cli
 }
 
+const (
+	defaultMaxErrorBodyBytes    = 1 << 20
+	defaultMaxResponseBodyBytes = 32 << 20
+)
+
+func readLimitedBody(body io.ReadCloser, limit int64) ([]byte, error) {
+	if body == nil {
+		return nil, nil
+	}
+	return io.ReadAll(io.LimitReader(body, limit))
+}
+
 func DefaultDecodeFunc(req *http.Request, resp *http.Response, into any) error {
+	if resp.Body != nil {
+		defer resp.Body.Close()
+	}
 	if resp.StatusCode < http.StatusInternalServerError && resp.StatusCode >= http.StatusBadRequest {
-		bytes, _ := io.ReadAll(resp.Body)
+		bytes, _ := readLimitedBody(resp.Body, defaultMaxErrorBodyBytes)
 		return errors.NewBadRequest(string(bytes))
 	}
 	if resp.StatusCode >= http.StatusInternalServerError {
-		bytes, _ := io.ReadAll(resp.Body)
+		bytes, _ := readLimitedBody(resp.Body, defaultMaxErrorBodyBytes)
 		return errors.NewInternalError(fmt.Errorf("status code: %d, message: %s", resp.StatusCode, string(bytes)))
 	}
 	if into == nil {
 		return nil
 	}
-	defer resp.Body.Close()
 	switch into := into.(type) {
 	case io.Writer:
+		if resp.Body == nil {
+			return nil
+		}
 		_, err := io.Copy(into, resp.Body)
 		return err
 	default:
-		if resp.ContentLength == 0 {
+		if resp.ContentLength == 0 || resp.Body == nil {
 			return errors.NewInternalError(fmt.Errorf("empty response body"))
 		}
-		jsondata, err := io.ReadAll(resp.Body)
+		jsondata, err := readLimitedBody(resp.Body, defaultMaxResponseBodyBytes+1)
 		if err != nil {
 			return err
 		}
-		log.FromContext(req.Context()).V(6).Info("common http client response", "status", resp.StatusCode, "body", string(jsondata))
+		if int64(len(jsondata)) > defaultMaxResponseBodyBytes {
+			return errors.NewInternalError(fmt.Errorf("response body exceeds %d bytes", defaultMaxResponseBodyBytes))
+		}
+		log.FromContext(req.Context()).V(6).Info("common http client response", "status", resp.StatusCode, "bytes", len(jsondata))
 		if err := json.Unmarshal(jsondata, into); err != nil {
-			return errors.NewInternalError(fmt.Errorf("failed to unmarshal response: %w, response: %s", err, string(jsondata)))
+			return errors.NewInternalError(fmt.Errorf("failed to unmarshal response: %w", err))
 		}
 		return nil
 	}

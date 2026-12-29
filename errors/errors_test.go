@@ -2,6 +2,7 @@ package errors
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"reflect"
 	"testing"
@@ -43,5 +44,32 @@ func TestAdditiveConstructorsAndBackwardCompat(t *testing.T) {
 	}
 	if s := NewGatewayTimeout("upstream timed out"); !IsCode(s, http.StatusGatewayTimeout) || s.Reason != StatusReasonGatewayTimeout {
 		t.Fatalf("NewGatewayTimeout = %#v", s)
+	}
+}
+
+func TestStatusNilReceiverAndRetryAfterClamp(t *testing.T) {
+	var nilStatus *Status
+	if nilStatus.Error() != "" ||
+		nilStatus.WithDomain("d") != nil ||
+		nilStatus.WithMetadata("k", "v") != nil ||
+		nilStatus.WithCause("f", "t", "m") != nil ||
+		nilStatus.WithRetryAfter(5) != nil {
+		t.Fatal("nil receiver helpers must remain safe")
+	}
+	if math.MaxInt > math.MaxInt32 {
+		over := int64(math.MaxInt32) + 100
+		if s := NewTooManyRequests("slow down", int(over)); s.Details == nil || s.Details.RetryAfterSeconds != math.MaxInt32 {
+			t.Fatalf("clamped RetryAfterSeconds = %#v, want %d", s.Details, math.MaxInt32)
+		}
+		if s := NewTooManyRequests("slow down", 0).WithRetryAfter(int(over)); s.Details == nil || s.Details.RetryAfterSeconds != math.MaxInt32 {
+			t.Fatalf("WithRetryAfter clamp = %#v, want %d", s.Details, math.MaxInt32)
+		}
+	}
+	backing := make([]StatusCause, 1, 4)
+	backing[0] = StatusCause{Field: "a"}
+	st := &Status{Details: &StatusDetails{Causes: backing}}
+	st.WithCause("b", "INVALID", "bad")
+	if backing[:2][1].Field != "" {
+		t.Fatalf("WithCause mutated caller backing array: %#v", backing[:2])
 	}
 }

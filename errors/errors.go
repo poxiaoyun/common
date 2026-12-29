@@ -3,6 +3,7 @@ package errors
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 )
 
@@ -73,6 +74,9 @@ type Status struct {
 }
 
 func (s *Status) Error() string {
+	if s == nil {
+		return ""
+	}
 	return s.Message
 }
 
@@ -83,8 +87,15 @@ func (s *Status) ensureDetails() *StatusDetails {
 	return s.Details
 }
 
+func clampRetryAfterSeconds(seconds int) int32 {
+	return int32(min(seconds, math.MaxInt32))
+}
+
 // WithDomain sets Details.Domain (e.g. "edge.xiaoshiai.cn") and returns s.
 func (s *Status) WithDomain(domain string) *Status {
+	if s == nil {
+		return nil
+	}
 	if domain != "" {
 		s.ensureDetails().Domain = domain
 	}
@@ -93,6 +104,9 @@ func (s *Status) WithDomain(domain string) *Status {
 
 // WithMetadata attaches a key/value pair on Details.Metadata and returns s.
 func (s *Status) WithMetadata(key, value string) *Status {
+	if s == nil {
+		return nil
+	}
 	if key == "" {
 		return s
 	}
@@ -106,19 +120,28 @@ func (s *Status) WithMetadata(key, value string) *Status {
 
 // WithCause appends a structured cause / field violation on Details.Causes and returns s.
 func (s *Status) WithCause(field, causeType, message string) *Status {
+	if s == nil {
+		return nil
+	}
 	d := s.ensureDetails()
-	d.Causes = append(d.Causes, StatusCause{
+	next := make([]StatusCause, len(d.Causes)+1)
+	copy(next, d.Causes)
+	next[len(d.Causes)] = StatusCause{
 		Type:    causeType,
 		Field:   field,
 		Message: message,
-	})
+	}
+	d.Causes = next
 	return s
 }
 
 // WithRetryAfter sets Details.RetryAfterSeconds and returns s.
 func (s *Status) WithRetryAfter(seconds int) *Status {
+	if s == nil {
+		return nil
+	}
 	if seconds > 0 {
-		s.ensureDetails().RetryAfterSeconds = int32(seconds)
+		s.ensureDetails().RetryAfterSeconds = clampRetryAfterSeconds(seconds)
 	}
 	return s
 }
@@ -181,7 +204,7 @@ func NewPreconditionFailed(reason StatusReason, message string) *Status {
 func NewTooManyRequests(message string, retryAfterSeconds int) *Status {
 	s := &Status{Status: StatusFailure, Code: http.StatusTooManyRequests, Reason: StatusReasonTooManyRequests, Message: message}
 	if retryAfterSeconds > 0 {
-		s.Details = &StatusDetails{RetryAfterSeconds: int32(retryAfterSeconds)}
+		s.Details = &StatusDetails{RetryAfterSeconds: clampRetryAfterSeconds(retryAfterSeconds)}
 	}
 	return s
 }

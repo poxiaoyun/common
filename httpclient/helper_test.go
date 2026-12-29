@@ -3,9 +3,12 @@ package httpclient_test
 import (
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 
 	"xiaoshiai.cn/common/httpclient"
@@ -238,5 +241,61 @@ func TestObjectToQueryIgnoresFieldError(t *testing.T) {
 	request := httpclient.Get("/").QueriesObject(input)
 	if request.R.Err != nil || request.R.Queries.Get("good") != "value" {
 		t.Fatalf("request = %#v", request.R)
+	}
+}
+
+type trackingBody struct {
+	io.Reader
+	closed bool
+}
+
+func (b *trackingBody) Close() error {
+	b.closed = true
+	return nil
+}
+
+func TestDefaultDecodeFuncClosesAndCapsErrorBodies(t *testing.T) {
+	for _, code := range []int{http.StatusBadRequest, http.StatusInternalServerError} {
+		oversized := strings.Repeat("x", (1<<20)+1024)
+		body := &trackingBody{Reader: strings.NewReader(oversized)}
+		resp := &http.Response{StatusCode: code, Body: body}
+		err := httpclient.DefaultDecodeFunc(httptest.NewRequest(http.MethodGet, "/", nil), resp, &map[string]any{})
+		if err == nil {
+			t.Fatalf("code %d: expected error", code)
+		}
+		if !body.closed {
+			t.Fatalf("code %d: response body was not closed", code)
+		}
+		if len(err.Error()) > (1<<20)+128 {
+			t.Fatalf("code %d: error body was not capped, len = %d", code, len(err.Error()))
+		}
+	}
+}
+
+func TestDefaultDecodeFuncHandlesNilBodyAndCapsSuccessBody(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	for _, code := range []int{http.StatusBadRequest, http.StatusInternalServerError, http.StatusOK} {
+		resp := &http.Response{StatusCode: code, ContentLength: -1, Body: nil}
+		if err := httpclient.DefaultDecodeFunc(req, resp, &map[string]any{}); err == nil {
+			t.Fatalf("code %d: expected error for nil body", code)
+		}
+	}
+	var buf strings.Builder
+	if err := httpclient.DefaultDecodeFunc(req, &http.Response{StatusCode: http.StatusOK, Body: nil}, &buf); err != nil {
+		t.Fatalf("writer with nil body returned unexpected error: %v", err)
+	}
+	oversized := `{"data":"` + strings.Repeat("a", 32<<20) + `"}`
+	body := &trackingBody{Reader: strings.NewReader(oversized)}
+	err := httpclient.DefaultDecodeFunc(req, &http.Response{StatusCode: http.StatusOK, ContentLength: -1, Body: body}, &map[string]any{})
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("expected oversized 2xx error, got %v", err)
+	}
+	if !body.closed {
+		t.Fatalf("oversized 2xx response body was not closed")
+	}
+	secretBody := &trackingBody{Reader: strings.NewReader(`secret-token-value-not-json`)}
+	err = httpclient.DefaultDecodeFunc(req, &http.Response{StatusCode: http.StatusOK, ContentLength: -1, Body: secretBody}, &map[string]any{})
+	if err == nil || strings.Contains(err.Error(), "secret-token-value-not-json") {
+		t.Fatalf("unmarshal error leaked raw body: %v", err)
 	}
 }
